@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sega Master System Emulator</title>
+  <link href="https://fonts.googleapis.com/css?family=Press+Start+2P" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.scss">
+</head>
+<body>
+  <div class="emulator-container">
+    <header class="header">
+      <h1>SEGA MASTER SYSTEM</h1>
+      <p class="subtitle">TYPESCRIPT EMULATOR</p>
+    </header>
+
+    <div class="screen-wrapper">
+      <div class="screen-container" id="screen-container">
+        <canvas id="screen" width="256" height="192"></canvas>
+      </div>
+      <div class="screen-info">
+        <span class="info-item"><span class="label">ROM:</span> <span id="rom-name">NO GAME</span></span>
+        <span class="info-item"><span class="label">FPS:</span> <span id="fps">0</span></span>
+        <span class="info-item"><span class="label">STATUS:</span> <span id="emulator-status">READY</span></span>
+      </div>
+    </div>
+
+    <div class="controls-section">
+      <!-- Main Control Buttons -->
+      <div class="button-group">
+        <div class="file-input-wrapper">
+          <input type="file" id="rom-input" accept=".sms,.bin,.rom,.zip" />
+          <label for="rom-input" class="retro-button">LOAD ROM</label>
+        </div>
+        <button id="pause-btn" class="retro-button" disabled>PAUSE</button>
+        <button id="reset-btn" class="retro-button" disabled>RESET</button>
+      </div>
+
+      <!-- Save State Slots -->
+      <div class="save-slots-section">
+        <h3 class="section-title">SAVE STATES</h3>
+        <div class="save-state-info">F1-F8: SAVE | 1-8: LOAD</div>
+        <div class="save-slots">
+          <div class="save-slot" data-slot="1">
+            <div class="slot-circle"></div>
+            <span class="slot-label">1</span>
+          </div>
+          <div class="save-slot" data-slot="2">
+            <div class="slot-circle"></div>
+            <span class="slot-label">2</span>
+          </div>
+          <div class="save-slot" data-slot="3">
+            <div class="slot-circle"></div>
+            <span class="slot-label">3</span>
+          </div>
+          <div class="save-slot" data-slot="4">
+            <div class="slot-circle"></div>
+            <span class="slot-label">4</span>
+          </div>
+          <div class="save-slot" data-slot="5">
+            <div class="slot-circle"></div>
+            <span class="slot-label">5</span>
+          </div>
+          <div class="save-slot" data-slot="6">
+            <div class="slot-circle"></div>
+            <span class="slot-label">6</span>
+          </div>
+          <div class="save-slot" data-slot="7">
+            <div class="slot-circle"></div>
+            <span class="slot-label">7</span>
+          </div>
+          <div class="save-slot" data-slot="8">
+            <div class="slot-circle"></div>
+            <span class="slot-label">8</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Settings Grid -->
+      <div class="settings-grid">
+        <!-- Screen Scale -->
+        <div class="setting-group">
+          <h3 class="section-title">SCREEN SCALE</h3>
+          <div class="radio-group">
+            <label class="retro-radio">
+              <input type="radio" name="scale" value="1">
+              <span class="radio-custom"></span>
+              <span class="radio-label">1X</span>
+            </label>
+            <label class="retro-radio">
+              <input type="radio" name="scale" value="2">
+              <span class="radio-custom"></span>
+              <span class="radio-label">2X</span>
+            </label>
+            <label class="retro-radio">
+              <input type="radio" name="scale" value="3" checked>
+              <span class="radio-custom"></span>
+              <span class="radio-label">3X</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Video Filter -->
+        <div class="setting-group">
+          <h3 class="section-title">VIDEO FILTER</h3>
+          <select id="filter-select" class="retro-select">
+            <option value="none" selected>NONE</option>
+            <option value="antialiasing">ANTIALIASING</option>
+            <option value="crt">CRT</option>
+            <option value="super-eagle">SUPER EAGLE</option>
+          </select>
+        </div>
+
+        <!-- Toggles -->
+        <div class="setting-group">
+          <h3 class="section-title">OPTIONS</h3>
+          <div class="toggle-container">
+            <label class="retro-toggle">
+              <input type="checkbox" id="overscan-toggle" checked>
+              <span class="toggle-slider"></span>
+              <span class="toggle-label">CROP OVERSCAN</span>
+            </label>
+            <label class="retro-toggle">
+              <input type="checkbox" id="mute-toggle">
+              <span class="toggle-slider"></span>
+              <span class="toggle-label">MUTE AUDIO</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Keyboard Controls -->
+      <div class="controls-info">
+        <h3 class="section-title">CONTROLS</h3>
+        <div class="key-mapping">
+          <div class="key-group">
+            <div class="key-visual">
+              <img src="./arrow_up.png" alt="Up" class="key-icon">
+              <img src="./arrow_left.png" alt="Left" class="key-icon">
+              <img src="./arrow_down.png" alt="Down" class="key-icon">
+              <img src="./arrow_right.png" alt="Right" class="key-icon">
+            </div>
+            <span class="key-label">D-PAD</span>
+          </div>
+          <div class="key-group">
+            <img src="./key_z.png" alt="A" class="key-icon">
+            <span class="key-label">BUTTON 1 / START</span>
+          </div>
+          <div class="key-group">
+            <img src="./key_x.png" alt="S" class="key-icon">
+            <span class="key-label">BUTTON 2</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
