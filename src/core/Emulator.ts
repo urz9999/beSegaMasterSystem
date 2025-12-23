@@ -29,7 +29,8 @@ export class Emulator {
   private port3FReadCount: number = 0;
 
   // Timing Constants
-  private ONESIXTY = 0.006;
+  // seconds per frame (default to 1/60). This will be updated when a ROM is loaded
+  private ONESIXTY = 1.0 / 60.0;
   private MACHINE_CLICKS_PER_FRAME = 10738580.0 * this.ONESIXTY;
   private fps: number = 60;
   private isPAL: boolean = false;
@@ -50,6 +51,10 @@ export class Emulator {
   private frameCallback?: (screen: Uint8Array, width: number, height: number) => void;
   private animationFrameId: number = 0;
   private lastFrameTime: number = 0;
+  // FPS measurement
+  private lastFpsTime: number = 0;
+  private framesSinceLastFps: number = 0;
+  private measuredFps: number = 0;
   
   constructor() {
     this.z80 = new Z80();
@@ -122,7 +127,11 @@ export class Emulator {
     // Detect region and set FPS
     this.isPAL = romInfo.region === 'pal';
     this.fps = this.isPAL ? 50 : 60;
-    
+
+    // Update seconds-per-frame and machine clicks per frame to match region
+    this.ONESIXTY = 1.0 / this.fps;
+    this.MACHINE_CLICKS_PER_FRAME = 10738580.0 * this.ONESIXTY;
+
     // Reset VDP with region setting
     this.vdp.reset(this.isPAL);
     
@@ -278,12 +287,38 @@ export class Emulator {
       return;
     }
 
-    const currentTime = performance.now() / 1000; // Convert to seconds
+    const now = performance.now() / 1000; // seconds
 
-    // draw a frame every 1/60 of a second
-    if (!this.isPaused && (this.lastFrameTime === 0 || (currentTime - this.lastFrameTime) >= this.ONESIXTY)) {
-      this.lastFrameTime = currentTime;
+    if (this.lastFrameTime === 0) {
+      this.lastFrameTime = now;
+    }
+
+    // compute elapsed and accumulate
+    let elapsed = now - this.lastFrameTime;
+    this.lastFrameTime = now;
+
+    if (this.isPaused) {
+      // still schedule next animation frame but don't process logic
+      this.animationFrameId = requestAnimationFrame(() => this.mainLoop());
+      return;
+    }
+
+    // Clamp elapsed to avoid spiral of death after tab switches or pauses
+    const maxElapsed = this.ONESIXTY * 5; // allow up to 5 frames of catchup
+    if (elapsed > maxElapsed) elapsed = maxElapsed;
+
+    // Accumulate time and run fixed-step frames
+    if (!('frameAccumulator' in this)) {
+      (this as any).frameAccumulator = 0;
+    }
+    (this as any).frameAccumulator += elapsed;
+
+    const maxFramesPerTick = 5; // safety cap
+    let framesProcessed = 0;
+    while ((this as any).frameAccumulator >= this.ONESIXTY && framesProcessed < maxFramesPerTick) {
+      (this as any).frameAccumulator -= this.ONESIXTY;
       this.drawFrame();
+      framesProcessed++;
     }
 
     // Schedule next frame
@@ -359,6 +394,15 @@ export class Emulator {
         console.log(`Frame ${this.frameCount} analysis: ${nonZeroPixels} non-zero pixels, ${uniqueColors.size} unique colors, colors: [${Array.from(uniqueColors).join(',')}]`);
       }
       this.frameCount++;
+      // FPS measurement
+      const now = performance.now() / 1000;
+      if (this.lastFpsTime === 0) this.lastFpsTime = now;
+      this.framesSinceLastFps++;
+      if (now - this.lastFpsTime >= 1.0) {
+        this.measuredFps = (this.framesSinceLastFps) / (now - this.lastFpsTime);
+        this.framesSinceLastFps = 0;
+        this.lastFpsTime = now;
+      }
       
       this.frameCallback(screen, width, height);
     }
@@ -670,7 +714,8 @@ export class Emulator {
   }
 
   public getFPS(): number {
-    return this.fps;
+    // Return measured FPS when available, otherwise return target FPS
+    return this.measuredFps > 0 ? this.measuredFps : this.fps;
   }
 
   public setFrameCallback(callback: (screen: Uint8Array, width: number, height: number) => void): void {
