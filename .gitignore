@@ -22,6 +22,7 @@ npm-debug.log*
 Thumbs.db
 
 # ROM files (optional - uncomment if you don't want to commit ROMs)
-# roms/*.sms
-# roms/*.bin
-# roms/*.rom
+roms/*.sms
+roms/*.zip
+
+TMP/*
