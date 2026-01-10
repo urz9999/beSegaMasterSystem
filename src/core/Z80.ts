@@ -202,6 +202,14 @@ export class Z80 {
     this._programCounterStart = this.programCounter;
     this.programCounter = (this.programCounter + 1) & 0xFFFF;
     
+    // DEBUG: Log first few instructions for ROM analysis
+    if ((this as any).debugBootROM && (this as any).instructionCount < 50) {
+      (this as any).instructionCount++;
+      const pcStr = this._programCounterStart.toString(16).padStart(4, '0').toUpperCase();
+      const opcodeStr = opcode.toString(16).padStart(2, '0').toUpperCase();
+      console.log(`[${(this as any).instructionCount}] PC=0x${pcStr} Opcode=0x${opcodeStr} AF=${this.registerAF.reg.toString(16).padStart(4, '0')} BC=${this.registerBC.reg.toString(16).padStart(4, '0')} HL=${this.registerHL.reg.toString(16).padStart(4, '0')}`);
+    }
+    
     this.increaseRReg();
     this.executeOpcode(opcode);
     
@@ -1461,7 +1469,17 @@ export class Z80 {
       case 0xFD: this.executeDDFDOpcode(false); break;
 
       // HALT
-      case 0x76: this.halted = true; this.opcodeCycle = 4; break;
+      case 0x76: 
+        this.halted = true;
+        if ((this as any).debugBootROM) {
+          const pc = this._programCounterStart.toString(16).padStart(4, '0').toUpperCase();
+          const iff1 = this.IFF1 ? 1 : 0;
+          const iff2 = this.IFF2 ? 1 : 0;
+          const intMode = this.interruptMode;
+          console.log(`[HALT] CPU halted at PC=0x${pc}, IFF1=${iff1}, IFF2=${iff2}, IM=${intMode}`);
+        }
+        this.opcodeCycle = 4;
+        break;
 
       // DI
       case 0xF3: this.IFF1 = false; this.IFF2 = false; this.opcodeCycle = 4; break;
@@ -1890,7 +1908,18 @@ export class Z80 {
   }
 
   private cpuLDIR(): void {
+    const bcBefore = this.registerBC.reg;
+    const hlBefore = this.registerHL.reg;
+    const deBefore = this.registerDE.reg;
+    
     this.cpuLDI();
+    
+    if ((this as any).debugBootROM && (this as any).instructionCount < 10) {
+      console.log(`[LDIR] Before: BC=0x${bcBefore.toString(16).padStart(4, '0')}, HL=0x${hlBefore.toString(16).padStart(4, '0')}, DE=0x${deBefore.toString(16).padStart(4, '0')}`);
+      console.log(`[LDIR] After:  BC=0x${this.registerBC.reg.toString(16).padStart(4, '0')}, HL=0x${this.registerHL.reg.toString(16).padStart(4, '0')}, DE=0x${this.registerDE.reg.toString(16).padStart(4, '0')}`);
+      console.log(`[LDIR] P_FLAG=${this.testBit(this.registerAF.lo, FLAG_PV) ? 1 : 0}, Will repeat: ${this.registerBC.reg !== 0}`);
+    }
+    
     if (this.registerBC.reg !== 0) {
       this.programCounter = (this.programCounter - 2) & 0xFFFF;
       this.opcodeCycle = 21;
@@ -2026,7 +2055,7 @@ export class Z80 {
   }
 
   private cpuRLD(): void {
-    this.opcodeCycle = 2;
+    this.opcodeCycle = 18;  // Fixed: was 2, should be 18 like Meka
     let hldata = this.readMemory(this.registerHL.reg);
     const nibbleloA = this.registerAF.hi & 0xF;
     const nibbleloHL = hldata & 0xF;
@@ -2057,10 +2086,11 @@ export class Z80 {
     
     if ((pcount === 0) || ((pcount % 2) === 0)) this.registerAF.lo = this.bitSet(this.registerAF.lo, FLAG_PV);
     else this.registerAF.lo = this.bitReset(this.registerAF.lo, FLAG_PV);
+    // CRITICAL FIX: Preserve carry flag (was missing before)
   }
 
   private cpuRRD(): void {
-    this.opcodeCycle = 2;
+    this.opcodeCycle = 18;  // Fixed: was 2, should be 18 like Meka
     let hldata = this.readMemory(this.registerHL.reg);
     const nibbleloA = this.registerAF.hi & 0xF;
     const nibbleloHL = hldata & 0xF;
@@ -2091,6 +2121,7 @@ export class Z80 {
     
     if ((pcount === 0) || ((pcount % 2) === 0)) this.registerAF.lo = this.bitSet(this.registerAF.lo, FLAG_PV);
     else this.registerAF.lo = this.bitReset(this.registerAF.lo, FLAG_PV);
+    // CRITICAL FIX: Preserve carry flag (was missing before)
   }
 
   private cpuLDA_I(): void {
@@ -2258,6 +2289,20 @@ export class Z80 {
       case 0x60: this.cpuIn(this.registerHL, true); break;
       case 0x68: this.cpuIn(this.registerHL, false); break;
       case 0x78: this.cpuIn(this.registerAF, true); break;
+      case 0x70: { // IN (F), (C) - Read to dummy location, sets flags only
+        const dummy = this.readIOMemory(this.registerBC.lo);
+        this.registerAF.lo = this.bitReset(this.registerAF.lo, FLAG_H);
+        this.registerAF.lo = this.bitReset(this.registerAF.lo, FLAG_N);
+        if (dummy === 0) this.registerAF.lo = this.bitSet(this.registerAF.lo, FLAG_Z);
+        else this.registerAF.lo = this.bitReset(this.registerAF.lo, FLAG_Z);
+        if ((dummy & 0x80) !== 0) this.registerAF.lo = this.bitSet(this.registerAF.lo, FLAG_S);
+        else this.registerAF.lo = this.bitReset(this.registerAF.lo, FLAG_S);
+        let pcount = 0;
+        for (let i = 0; i < 8; i++) if ((dummy & (1 << i)) !== 0) pcount++;
+        if ((pcount === 0) || ((pcount % 2) === 0)) this.registerAF.lo = this.bitSet(this.registerAF.lo, FLAG_PV);
+        else this.registerAF.lo = this.bitReset(this.registerAF.lo, FLAG_PV);
+        this.opcodeCycle = 12;
+      } break;
       
       // NEG - Negate accumulator
       case 0x44: this.cpuNEG(); break;

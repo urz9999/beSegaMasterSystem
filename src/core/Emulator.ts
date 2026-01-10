@@ -33,6 +33,7 @@ export class Emulator {
   private MACHINE_CLICKS_PER_FRAME = 10738580.0 * this.ONESIXTY;
   private fps: number = 60;
   private isPAL: boolean = false;
+  private debugBootROM: boolean = false;
 
   // Rom Variables
   private internalMemory: Uint8Array = new Uint8Array(0x10000); // 64KB
@@ -216,6 +217,18 @@ export class Emulator {
     this.isPaused = !this.isPaused;
   }
 
+  /**
+   * Enable boot ROM debugging (logs first 50 instructions)
+   */
+  public enableBootDebug(enable: boolean): void {
+    this.debugBootROM = enable;
+    (this.z80 as any).debugBootROM = enable;
+    (this.z80 as any).instructionCount = 0;
+    if (enable) {
+      console.log('Boot debug enabled - will log first 50 Z80 instructions');
+    }
+  }
+
   
   /**
    * Save emulator state
@@ -295,14 +308,30 @@ export class Emulator {
     this.vdp.resetScreenPublic();
     
     let instructionCount = 0;
+    let lastPC = 0;
+    let pcRepeatCount = 0;
+    let hangLogged = false;
     const maxInstructions = 500000; // Increased safety limit for slow boot games
     
     // Run until VDP signals frame is complete
     while (!this.vdp.getRefresh()) {
       instructionCount++;
       
+      // Detect if PC is stuck in infinite loop (only log once per frame)
+      const currentPC = this.z80.getProgramCounter();
+      if (currentPC === lastPC) {
+        pcRepeatCount++;
+        if (pcRepeatCount > 10000 && this.debugBootROM && !hangLogged) {
+          console.warn(`[HANG] PC stuck at 0x${currentPC.toString(16).padStart(4, '0').toUpperCase()} - likely infinite loop or waiting for interrupt`);
+          hangLogged = true;  // Only log once per frame
+        }
+      } else {
+        pcRepeatCount = 0;
+        lastPC = currentPC;
+      }
+      
       if (instructionCount > maxInstructions) {
-        console.error(`Frame exceeded ${maxInstructions} instructions! Game may be stuck.`);
+        console.error(`Frame exceeded ${maxInstructions} instructions! Game may be stuck at PC=0x${currentPC.toString(16).padStart(4, '0').toUpperCase()}`);
         break;
       }
       
@@ -383,12 +412,23 @@ export class Emulator {
     if (this.vdp.isRequestingInterrupt()) {
       this.z80.increaseRRegPublic();
       
-      if (this.z80.getIFF1() && this.z80.getInterruptMode() === 1) {
+      const iff1 = this.z80.getIFF1();
+      const intMode = this.z80.getInterruptMode();
+      const halted = this.z80.isHalted();
+      
+      if (this.debugBootROM && this.frameCount < 5) {
+        console.log(`[INTERRUPT] VDP IRQ asserted: IFF1=${iff1}, IM=${intMode}, Halted=${halted}`);
+      }
+      
+      if (iff1 && intMode === 1) {
         this.z80.setHalted(false);
         this.z80.pushWordOntoStack(this.z80.getProgramCounter());
         this.z80.setProgramCounter(0x38);
         this.z80.setIFF1(false);
         this.z80.setIFF2(false);
+        if (this.debugBootROM && this.frameCount < 5) {
+          console.log(`[INTERRUPT] Interrupt serviced! PC -> 0x38`);
+        }
       }
     }
   }
@@ -439,6 +479,10 @@ export class Emulator {
   private doMemPage(address: number, data: number): void {
     const page = this.oneMegCartridge ? data & 0x3F : data & 0x1F;
 
+    if (this.debugBootROM) {
+      console.log(`[MAPPER] Write 0x${data.toString(16).padStart(2, '0')} to 0x${address.toString(16).padStart(4, '0')} (page=${page})`);
+    }
+
     switch (address) {
       case 0xFFFC: {
         // check for slot 2 ram banking
@@ -457,12 +501,14 @@ export class Emulator {
 
       case 0xFFFE:
         this.secondBankPage = page;
+        if (this.debugBootROM) console.log(`[MAPPER] 0xFFFE set to 0x${page.toString(16).padStart(2, '0')} (secondBankPage)`);
         break;
 
       case 0xFFFF: {
         // only allow rom banking in slot 2 if ram is not mapped there!
         if (!this.testBit(this.internalMemory[0xFFFC]!, 3)) {
           this.thirdBankPage = page;
+          if (this.debugBootROM) console.log(`[MAPPER] 0xFFFF set to 0x${page.toString(16).padStart(2, '0')} (thirdBankPage)`);
         }
         break;
       }

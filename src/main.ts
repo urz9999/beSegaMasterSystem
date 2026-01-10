@@ -207,7 +207,14 @@ try {
     console.log(`ROM loaded: ${romName.textContent} (${romData.length} bytes)`);
     
     // Load ROM and start emulation
-    emulator.loadROM(romData);
+    emulator.loadROM(romData, romFile.name);
+    
+    // Enable boot debug for Paperboy
+    if (romFile.name.includes('Paperboy')) {
+      console.log('📍 Paperboy detected - enabling boot trace');
+      emulator.enableBootDebug(true);
+    }
+    
     emulator.start();
     
     // Resume audio context on user interaction (required by browsers)
