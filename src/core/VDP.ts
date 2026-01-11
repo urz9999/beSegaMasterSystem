@@ -58,25 +58,21 @@ export class VDP {
     this.CRAM.fill(0);
     this.vdpRegisters.fill(0);
     
-    // Set default register values to match real Master System defaults
-    // These are typical boot values based on Meka and hardware documentation
-    this.vdpRegisters[0x0] = 0x66;  // From MEKA: HBlank enabled, etc.
-    this.vdpRegisters[0x1] = 0xE2;  // From MEKA: VBlank enabled (bit 5), Screen enabled (bit 6)
+    // Set default register values
     this.vdpRegisters[0x2] = 0xFF;  // name table default to 0x3800
     this.vdpRegisters[0x3] = 0xFF;  // must set all bits
     this.vdpRegisters[0x4] = 0x07;  // bits 2-0 should be set
     this.vdpRegisters[0x5] = 0xFF;  // sprite table default to 0x3F00
-    this.vdpRegisters[0xA] = 0x00;  // Line interrupt counter = 0 (every line)
+    this.vdpRegisters[0xA] = 0xFF;  // no line interrupts to start with
     
     this.requestInterrupt = false;
     this.controlWord = 0;
     this.tempWord = 0;
     this.hCounter = 0;
     this.vCounter = 0;
-    this.lineInterrupt = 0x00;  // Match VDP[10]
+    this.lineInterrupt = 0xFF;
     this.vScroll = 0;
-    this._screenDisabled = false;  // Screen is enabled by default
-
+    this._screenDisabled = false;  // Screen enabled by default (fixes Paperboy)
     this.isPAL = isPAL;
     this.vCounterFirst = true;
     this._numScanlines = isPAL ? VDP.NUM_PAL_VERTICAL : VDP.NUM_NTSC_VERTICAL;
@@ -104,6 +100,8 @@ export class VDP {
   }
   
   public Update(nextCycle: number): void {
+    this.requestInterrupt = this.testBit(this.status, 7) && this.isRegBitSet(1, 5);
+    
     const hcount = this.hCounter;
     let nextline = false;
     this._isVBlank = false;
@@ -133,26 +131,10 @@ export class VDP {
       } else if (this.vCounter === this.getVJump() && this.vCounterFirst) {
         this.vCounterFirst = false;
         this.vCounter = this.getVJumpTo();
-      }
-      
-      // VBlank window: Set status bit 7 when entering vblank (line 192 in 192-line mode)
-      if (this.vCounter === this.height) {
+      } else if (this.vCounter === this.height) {
+        // Entering vertical blank
         this._isVBlank = true;
         this.status = this.bitSet(this.status, 7);
-      }
-      
-      // V-Blank Interrupt: Fire during the 32-line vblank window if enabled
-      // (Similar to Meka: lines 193-224 for 192-line mode)
-      if (this.vCounter > this.height && 
-          this.vCounter <= this.height + 32) {
-        const vblankEnabled = this.isRegBitSet(1, 5);
-        // Log on first vblank
-        if (this.vCounter === this.height + 1) {
-          console.log(`[VBLANK WINDOW OPENED] vCounter=${this.vCounter}, VBlank_ON (Reg1 bit5)=${vblankEnabled}, requestInt=${this.requestInterrupt}, status=0x${this.status.toString(16)}`);
-        }
-        if (vblankEnabled) {
-          this.requestInterrupt = true;
-        }
       }
       
       if (this.vCounter >= this.height) {
@@ -177,22 +159,30 @@ export class VDP {
         this.render();
       }
       
-      // H-Blank/Line Interrupt: Decrement line interrupt counter during active display
-      if (this.vCounter < this.height) {
+      // Decrement line interrupt counter
+      if (this.vCounter <= this.height) {
+        let underflow = false;
         if (this.lineInterrupt === 0) {
-          // Counter reached 0, reload from VDP[10] and trigger interrupt if enabled
+          underflow = true;
+        }
+        this.lineInterrupt--;
+        
+        if (underflow) {
           this.lineInterrupt = this.vdpRegisters[0xA]!;
           if (this.isRegBitSet(0, 4)) {
-            // HBlank_ON = register 0 bit 4
             this.requestInterrupt = true;
           }
         }
-        this.lineInterrupt--;
       }
+    }
+    
+    if (this.testBit(this.status, 7) && this.isRegBitSet(1, 5)) {
+      this.requestInterrupt = true;
     }
     
     this.runningCycles -= clockInfo;
   }
+  
   public writeVDPAddress(data: number): void {
     if (this.isSecondControlWrite) {
       this.controlWord = (this.controlWord & 0xFF) | (data << 8);
@@ -322,11 +312,9 @@ export class VDP {
     }
     
     // Log VDP register writes to compare with MEKA
-    if (this.vdpRegisterWriteCount < 50) {
+    if (this.vdpRegisterWriteCount < 20) {
       const mekaBit = (reg === 0 && data !== 0x66) || (reg === 1 && data !== 0xE2);
-      const regBit5 = reg === 1 ? (data >> 5) & 1 : '?';
-      const regBit4 = reg === 0 ? (data >> 4) & 1 : '?';
-      console.log(`VDP Reg[${reg}] = 0x${data.toString(16).padStart(2, '0').toUpperCase()} | %${data.toString(2).padStart(8, '0')} [VBlank=${regBit5}, HBlank=${regBit4}]${mekaBit ? ' [DIFF FROM MEKA]' : ''}`);
+      console.log(`VDP Reg[${reg}] = 0x${data.toString(16).padStart(2, '0').toUpperCase()} | %${data.toString(2).padStart(8, '0')}${mekaBit ? ' [DIFF FROM MEKA]' : ''}`);
       this.vdpRegisterWriteCount++;
     }
     

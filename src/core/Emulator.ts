@@ -29,12 +29,10 @@ export class Emulator {
   private port3FReadCount: number = 0;
 
   // Timing Constants
-  // seconds per frame (default to 1/60). This will be updated when a ROM is loaded
-  private ONESIXTY = 1.0 / 60.0;
+  private ONESIXTY = 0.006;
   private MACHINE_CLICKS_PER_FRAME = 10738580.0 * this.ONESIXTY;
   private fps: number = 60;
   private isPAL: boolean = false;
-  private debugBootROM: boolean = false;
 
   // Rom Variables
   private internalMemory: Uint8Array = new Uint8Array(0x10000); // 64KB
@@ -52,10 +50,6 @@ export class Emulator {
   private frameCallback?: (screen: Uint8Array, width: number, height: number) => void;
   private animationFrameId: number = 0;
   private lastFrameTime: number = 0;
-  // FPS measurement
-  private lastFpsTime: number = 0;
-  private framesSinceLastFps: number = 0;
-  private measuredFps: number = 0;
   
   constructor() {
     this.z80 = new Z80();
@@ -128,11 +122,7 @@ export class Emulator {
     // Detect region and set FPS
     this.isPAL = romInfo.region === 'pal';
     this.fps = this.isPAL ? 50 : 60;
-
-    // Update seconds-per-frame and machine clicks per frame to match region
-    this.ONESIXTY = 1.0 / this.fps;
-    this.MACHINE_CLICKS_PER_FRAME = 10738580.0 * this.ONESIXTY;
-
+    
     // Reset VDP with region setting
     this.vdp.reset(this.isPAL);
     
@@ -226,18 +216,6 @@ export class Emulator {
     this.isPaused = !this.isPaused;
   }
 
-  /**
-   * Enable boot ROM debugging (logs first 50 instructions)
-   */
-  public enableBootDebug(enable: boolean): void {
-    this.debugBootROM = enable;
-    (this.z80 as any).debugBootROM = enable;
-    (this.z80 as any).instructionCount = 0;
-    if (enable) {
-      console.log('Boot debug enabled - will log first 50 Z80 instructions');
-    }
-  }
-
   
   /**
    * Save emulator state
@@ -300,38 +278,12 @@ export class Emulator {
       return;
     }
 
-    const now = performance.now() / 1000; // seconds
+    const currentTime = performance.now() / 1000; // Convert to seconds
 
-    if (this.lastFrameTime === 0) {
-      this.lastFrameTime = now;
-    }
-
-    // compute elapsed and accumulate
-    let elapsed = now - this.lastFrameTime;
-    this.lastFrameTime = now;
-
-    if (this.isPaused) {
-      // still schedule next animation frame but don't process logic
-      this.animationFrameId = requestAnimationFrame(() => this.mainLoop());
-      return;
-    }
-
-    // Clamp elapsed to avoid spiral of death after tab switches or pauses
-    const maxElapsed = this.ONESIXTY * 5; // allow up to 5 frames of catchup
-    if (elapsed > maxElapsed) elapsed = maxElapsed;
-
-    // Accumulate time and run fixed-step frames
-    if (!('frameAccumulator' in this)) {
-      (this as any).frameAccumulator = 0;
-    }
-    (this as any).frameAccumulator += elapsed;
-
-    const maxFramesPerTick = 5; // safety cap
-    let framesProcessed = 0;
-    while ((this as any).frameAccumulator >= this.ONESIXTY && framesProcessed < maxFramesPerTick) {
-      (this as any).frameAccumulator -= this.ONESIXTY;
+    // draw a frame every 1/60 of a second
+    if (!this.isPaused && (this.lastFrameTime === 0 || (currentTime - this.lastFrameTime) >= this.ONESIXTY)) {
+      this.lastFrameTime = currentTime;
       this.drawFrame();
-      framesProcessed++;
     }
 
     // Schedule next frame
@@ -343,30 +295,14 @@ export class Emulator {
     this.vdp.resetScreenPublic();
     
     let instructionCount = 0;
-    let lastPC = 0;
-    let pcRepeatCount = 0;
-    let hangLogged = false;
     const maxInstructions = 500000; // Increased safety limit for slow boot games
     
     // Run until VDP signals frame is complete
     while (!this.vdp.getRefresh()) {
       instructionCount++;
       
-      // Detect if PC is stuck in infinite loop (only log once per frame)
-      const currentPC = this.z80.getProgramCounter();
-      if (currentPC === lastPC) {
-        pcRepeatCount++;
-        if (pcRepeatCount > 10000 && this.debugBootROM && !hangLogged) {
-          console.warn(`[HANG] PC stuck at 0x${currentPC.toString(16).padStart(4, '0').toUpperCase()} - likely infinite loop or waiting for interrupt`);
-          hangLogged = true;  // Only log once per frame
-        }
-      } else {
-        pcRepeatCount = 0;
-        lastPC = currentPC;
-      }
-      
       if (instructionCount > maxInstructions) {
-        console.error(`Frame exceeded ${maxInstructions} instructions! Game may be stuck at PC=0x${currentPC.toString(16).padStart(4, '0').toUpperCase()}`);
+        console.error(`Frame exceeded ${maxInstructions} instructions! Game may be stuck.`);
         break;
       }
       
@@ -423,15 +359,6 @@ export class Emulator {
         console.log(`Frame ${this.frameCount} analysis: ${nonZeroPixels} non-zero pixels, ${uniqueColors.size} unique colors, colors: [${Array.from(uniqueColors).join(',')}]`);
       }
       this.frameCount++;
-      // FPS measurement
-      const now = performance.now() / 1000;
-      if (this.lastFpsTime === 0) this.lastFpsTime = now;
-      this.framesSinceLastFps++;
-      if (now - this.lastFpsTime >= 1.0) {
-        this.measuredFps = (this.framesSinceLastFps) / (now - this.lastFpsTime);
-        this.framesSinceLastFps = 0;
-        this.lastFpsTime = now;
-      }
       
       this.frameCallback(screen, width, height);
     }
@@ -456,23 +383,12 @@ export class Emulator {
     if (this.vdp.isRequestingInterrupt()) {
       this.z80.increaseRRegPublic();
       
-      const iff1 = this.z80.getIFF1();
-      const intMode = this.z80.getInterruptMode();
-      const halted = this.z80.isHalted();
-      
-      if (this.debugBootROM && this.frameCount < 5) {
-        console.log(`[INTERRUPT] VDP IRQ asserted: IFF1=${iff1}, IM=${intMode}, Halted=${halted}`);
-      }
-      
-      if (iff1 && intMode === 1) {
+      if (this.z80.getIFF1() && this.z80.getInterruptMode() === 1) {
         this.z80.setHalted(false);
         this.z80.pushWordOntoStack(this.z80.getProgramCounter());
         this.z80.setProgramCounter(0x38);
         this.z80.setIFF1(false);
         this.z80.setIFF2(false);
-        if (this.debugBootROM && this.frameCount < 5) {
-          console.log(`[INTERRUPT] Interrupt serviced! PC -> 0x38`);
-        }
       }
     }
   }
@@ -523,10 +439,6 @@ export class Emulator {
   private doMemPage(address: number, data: number): void {
     const page = this.oneMegCartridge ? data & 0x3F : data & 0x1F;
 
-    if (this.debugBootROM) {
-      console.log(`[MAPPER] Write 0x${data.toString(16).padStart(2, '0')} to 0x${address.toString(16).padStart(4, '0')} (page=${page})`);
-    }
-
     switch (address) {
       case 0xFFFC: {
         // check for slot 2 ram banking
@@ -545,14 +457,12 @@ export class Emulator {
 
       case 0xFFFE:
         this.secondBankPage = page;
-        if (this.debugBootROM) console.log(`[MAPPER] 0xFFFE set to 0x${page.toString(16).padStart(2, '0')} (secondBankPage)`);
         break;
 
       case 0xFFFF: {
         // only allow rom banking in slot 2 if ram is not mapped there!
         if (!this.testBit(this.internalMemory[0xFFFC]!, 3)) {
           this.thirdBankPage = page;
-          if (this.debugBootROM) console.log(`[MAPPER] 0xFFFF set to 0x${page.toString(16).padStart(2, '0')} (thirdBankPage)`);
         }
         break;
       }
@@ -760,8 +670,7 @@ export class Emulator {
   }
 
   public getFPS(): number {
-    // Return measured FPS when available, otherwise return target FPS
-    return this.measuredFps > 0 ? this.measuredFps : this.fps;
+    return this.fps;
   }
 
   public setFrameCallback(callback: (screen: Uint8Array, width: number, height: number) => void): void {
